@@ -1,0 +1,24 @@
+[Unit]
+Description=Steam Deck Cartridge Eject Service (Bash)
+After=multi-user.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+WorkingDirectory=/opt/steamdeck-cartridge
+ExecStart=/usr/bin/env bash /opt/steamdeck-cartridge/eject_cartridge_service.sh
+Environment=SERIAL_PORT=auto
+Environment=BAUD_RATE=9600
+Environment=PROBE_TIMEOUT_SEC=2
+Environment=PROBE_MAX_ATTEMPTS=3
+Environment=EXCLUDE_PORT_REGEX=(Valve|Steam_Controller|Steam-Controller|Valve_Software)
+Environment=ENABLE_DEVICE_POWEROFF=0
+Restart=always
+RestartSec=2
+WatchdogSec=20
+# Send logs to journalctl
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
