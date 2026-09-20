@@ -1,47 +1,83 @@
 #include <Arduino.h>
 #include <ESP32Servo.h>
 
-constexpr uint8_t servoPin = 33;
+constexpr uint8_t cartridgeServoPin = 33;
+constexpr uint8_t coverServoPin = 25;
 constexpr int neutralAngle = 90;
 constexpr int ejectAngle = 38;
+constexpr int coverOpenAngle = 35;
+constexpr int coverClosedAngle = 60;
 constexpr int ejectButtonPin = 15;
 constexpr int cartridgeSensorPin = 5;
 constexpr int redLedPin = 2;
 constexpr unsigned long servoMovementTime = 1500;
 constexpr unsigned long buttonDebounceTime = 50;
-constexpr unsigned long redLedOnTime = 4000;
-Servo servo;
+constexpr unsigned long redLedOnTime = 3000;
+constexpr unsigned long forceEjectHoldTime = 5000;
+Servo cartridgeServo;
+Servo coverServo;
 bool cartridgeInserted = false;
 int statEjectButtonPrev;
 int statCartridgeSensor;
 int statCartridgeSensorPrev;
 int statEjectButton;
 int statEjectButtonRawPrev;
-int servoPosition = 0; // 0: neutral, 1: eject
-bool servoMoving = false;
-unsigned long servoMovementStartedAt = 0;
+int cartridgeServoPosition = 0; // 0: neutral, 1: eject
+int coverServoPosition = 0; // 0: closed, 1: open
+bool cartridgeServoMoving = false;
+unsigned long cartridgeServoMovementStartedAt = 0;
+bool coverServoMoving = false;
+unsigned long coverServoMovementStartedAt = 0;
+bool ejectSequenceActive = false;
+unsigned long ejectSequenceCartridgeMoveAt = 0;
+constexpr unsigned long ejectSequenceDelayAfterCover = 500;
+bool cartridgeInsertionSequenceActive = false;
+unsigned long cartridgeInsertionCoverCloseAt = 0;
+constexpr unsigned long cartridgeInsertionDelayBeforeCover = 2000;
 unsigned long buttonStateChangedAt = 0;
 bool redLedActive = false;
 unsigned long redLedTurnedOnAt = 0;
+bool ejectButtonPressed = false;
+unsigned long ejectButtonPressStartedAt = 0;
+bool forceEjectTriggered = false;
 
-void startServoMove(int targetAngle, int targetPosition) {
-  if (servoMoving || servoPosition == targetPosition) {
+void startCartridgeServoMove(int targetAngle, int targetPosition) {
+  if (cartridgeServoMoving || cartridgeServoPosition == targetPosition) {
     return;
   }
 
-  servo.attach(servoPin);
-  servo.write(targetAngle);
-  servoMovementStartedAt = millis();
-  servoMoving = true;
-  servoPosition = targetPosition;
+  cartridgeServo.attach(cartridgeServoPin);
+  cartridgeServo.write(targetAngle);
+  cartridgeServoMovementStartedAt = millis();
+  cartridgeServoMoving = true;
+  cartridgeServoPosition = targetPosition;
+}
+
+void startCoverServoMove(int targetAngle, int targetPosition) {
+  if (coverServoMoving || coverServoPosition == targetPosition) {
+    return;
+  }
+
+  coverServo.attach(coverServoPin);
+  coverServo.write(targetAngle);
+  coverServoMovementStartedAt = millis();
+  coverServoMoving = true;
+  coverServoPosition = targetPosition;
 }
 
 void updateServo() {
-  if (servoMoving && millis() - servoMovementStartedAt >= servoMovementTime) {
-    if (servoPosition == 1) {
-      servo.detach();
+  if (cartridgeServoMoving && millis() - cartridgeServoMovementStartedAt >= servoMovementTime) {
+    if (cartridgeServoPosition == 1) {
+      cartridgeServo.detach();
     }
-    servoMoving = false;
+    cartridgeServoMoving = false;
+  }
+
+   if (coverServoMoving && millis() - coverServoMovementStartedAt >= servoMovementTime) {
+    if (coverServoPosition == 1) {
+      coverServo.detach();
+    }
+    coverServoMoving = false;
   }
 }
 
@@ -62,13 +98,53 @@ void updateRedLed() {
   }
 }
 
-void moveCartridge(){
-  if(servoPosition == 0) {
-    startServoMove(ejectAngle, 1);
-    Serial.println("Moviendo a la posición de expulsión");
-  } else if (servoPosition == 1) {
-    startServoMove(neutralAngle, 0);
-    Serial.println("Volviendo a la posición neutral");
+void startEjectSequence() {
+  if (ejectSequenceActive || cartridgeServoMoving || coverServoMoving) {
+    return;
+  }
+
+  startCoverServoMove(coverOpenAngle, 1);
+  ejectSequenceCartridgeMoveAt = millis() + servoMovementTime + ejectSequenceDelayAfterCover;
+  ejectSequenceActive = true;
+  Serial.println("Secuencia de expulsión iniciada: tapa abierta");
+}
+
+void updateEjectSequence() {
+  if (!ejectSequenceActive) {
+    return;
+  }
+
+  if (millis() < ejectSequenceCartridgeMoveAt) {
+    return;
+  }
+
+  startCartridgeServoMove(ejectAngle, 1);
+  ejectSequenceActive = false;
+  Serial.println("Secuencia de expulsión: cartucho en posición de expulsión");
+}
+
+void updateCartridgeInsertionSequence() {
+  if (!cartridgeInsertionSequenceActive ||
+      millis() - cartridgeInsertionCoverCloseAt < cartridgeInsertionDelayBeforeCover) {
+    return;
+  }
+
+  startCoverServoMove(coverClosedAngle, 0);
+  cartridgeInsertionSequenceActive = false;
+  Serial.println("Secuencia de inserción: tapa cerrada");
+}
+
+void moveCartridge() {
+  const int targetPosition = (cartridgeServoPosition == 0) ? 1 : 0;
+
+  if (targetPosition == 1) {
+    startCoverServoMove(coverOpenAngle, 1);
+    startCartridgeServoMove(ejectAngle, 1);
+    Serial.println("Moviendo servos a la posición de expulsión");
+  } else {
+    startCoverServoMove(coverClosedAngle, 0);
+    startCartridgeServoMove(neutralAngle, 0);
+    Serial.println("Volviendo servos a la posición neutral");
   }
 }
 
@@ -83,11 +159,23 @@ void setup() {
   statEjectButton = digitalRead(ejectButtonPin);
   statEjectButtonPrev = statEjectButton;
   statEjectButtonRawPrev = statEjectButton;
-  servo.attach(servoPin);
-  servo.write(neutralAngle);
+
+  // Initialize the cartridge servo to the neutral position
+  cartridgeServo.attach(cartridgeServoPin);
+  cartridgeServo.write(neutralAngle);
   delay(servoMovementTime);
-  servoPosition = 0;
-  servoMoving = false;
+
+  // Initialize the cover servo to the closed position
+  coverServo.attach(coverServoPin);
+  coverServo.write(coverClosedAngle);
+  delay(servoMovementTime);
+
+  cartridgeServoPosition = 0;
+  coverServoPosition = 0;
+  cartridgeServoMoving = false;
+  coverServoMoving = false;
+  ejectSequenceActive = false;
+  cartridgeInsertionSequenceActive = false;
 }
 
 bool waitForSerialCommand(String &command, unsigned long timeoutMs) {
@@ -215,6 +303,8 @@ void loop() {
   
   handleBackgroundHostHandshake();
   updateServo();
+  updateEjectSequence();
+  updateCartridgeInsertionSequence();
   updateRedLed();
   statCartridgeSensor = digitalRead(cartridgeSensorPin);
   statEjectButton = digitalRead(ejectButtonPin);
@@ -228,7 +318,7 @@ void loop() {
   {
     cartridgeInserted = false;
   }
-  
+
   // 2. Debounce the button without blocking sensor reads.
   if (statEjectButton != statEjectButtonRawPrev) {
     buttonStateChangedAt = millis();
@@ -239,27 +329,51 @@ void loop() {
       statEjectButton != statEjectButtonPrev) {
     statEjectButtonPrev = statEjectButton;
 
-    if (statEjectButton == LOW && !servoMoving) {
-      
-      if (cartridgeInserted == true) {
-        if (checkSteamOSEjectStatus()) {
-          startServoMove(ejectAngle, 1);
+    if (statEjectButton == LOW) {
+      ejectButtonPressed = true;
+      ejectButtonPressStartedAt = millis();
+      forceEjectTriggered = false;
+
+      if (!cartridgeServoMoving && !coverServoMoving &&
+        !ejectSequenceActive && !cartridgeInsertionSequenceActive) {
+        if (cartridgeInserted == true) {
+          if (checkSteamOSEjectStatus()) {
+            startEjectSequence();
+          }
+        }
+        else
+        {
+          moveCartridge(); // Switch both servos when no cartridge is inserted
         }
       }
-      else
-      {
-        moveCartridge(); // Switch the servo position if no cartridge is inserted
-      }  
     }
     else if (statEjectButton == HIGH) {
+      ejectButtonPressed = false;
+      forceEjectTriggered = false;
       Serial.println("Botón de expulsión liberado");
     }
   }
 
+  // Safety fallback: force ejection if the button stays held for 5s, even if
+  // the host reported an error or the cartridge sensor never detected removal.
+  if (ejectButtonPressed && !forceEjectTriggered && cartridgeInserted &&
+      !cartridgeServoMoving && !coverServoMoving && !ejectSequenceActive &&
+      !cartridgeInsertionSequenceActive &&
+      millis() - ejectButtonPressStartedAt >= forceEjectHoldTime) {
+    forceEjectTriggered = true;
+    clearRedLed();
+    Serial.println("Expulsión forzada: botón mantenido 5s, ignorando respuesta del host");
+    startEjectSequence();
+  }
+
   if(statCartridgeSensor != statCartridgeSensorPrev) {
     if(statCartridgeSensor == LOW) {
-      if (!servoMoving) {
-        startServoMove(neutralAngle, 0);
+      if (!cartridgeServoMoving && !coverServoMoving && !ejectSequenceActive &&
+          !cartridgeInsertionSequenceActive) {
+        startCartridgeServoMove(neutralAngle, 0);
+        cartridgeInsertionCoverCloseAt = millis();
+        cartridgeInsertionSequenceActive = true;
+        Serial.println("Cartucho detectado: moviendo cartridgeServo a neutral");
       }
       Serial.println("Cartucho insertado");
     } else {

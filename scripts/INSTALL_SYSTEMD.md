@@ -1,31 +1,42 @@
 # Instalacion del servicio bash + systemd (SteamOS)
 
+Todas las rutas usadas viven dentro de `$HOME` (servicio de **usuario**, no de sistema). En SteamOS, cualquier carpeta fuera de `/home` (por ejemplo `/opt`, `/usr/local`, `/etc`) puede perder su contenido personalizado tras una actualizacion mayor del sistema operativo, ya que la particion raiz es de solo lectura e inmutable. Por eso este servicio se instala completamente en `~/.local/bin` y `~/.config/systemd/user`, que si persisten entre actualizaciones.
+
+Puedes usar el script `install-service.sh` (automatiza todos los pasos) o seguir el proceso manual:
+
 ## 1) Copiar script al host
 
 ```bash
-sudo mkdir -p /opt/steamdeck-cartridge
-sudo cp eject_cartridge_service.sh /opt/steamdeck-cartridge/
-sudo chmod +x /opt/steamdeck-cartridge/eject_cartridge_service.sh
+mkdir -p ~/.local/bin
+cp eject_cartridge_service.sh ~/.local/bin/
+chmod +x ~/.local/bin/eject_cartridge_service.sh
 ```
 
-## 2) Instalar unidad systemd
+## 2) Instalar unidad systemd (usuario)
 
 ```bash
-sudo cp eject-cartridge.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now eject-cartridge.service
+mkdir -p ~/.config/systemd/user
+cp eject-cartridge.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now eject-cartridge.service
+```
+
+Para que el servicio arranque sin necesidad de una sesion grafica activa (por ejemplo justo tras el arranque del Deck), habilita linger una sola vez:
+
+```bash
+sudo loginctl enable-linger "$USER"
 ```
 
 ## 3) Ver estado y logs
 
 ```bash
-systemctl status eject-cartridge.service
-journalctl -u eject-cartridge.service -f
+systemctl --user status eject-cartridge.service
+journalctl --user -u eject-cartridge.service -f
 ```
 
 ## 4) Ajustar configuracion
 
-Edita variables en la unidad para cambiar puerto/configuracion serial:
+Edita variables en la unidad (`~/.config/systemd/user/eject-cartridge.service`) para cambiar puerto/configuracion serial:
 - `SERIAL_PORT` (usa `auto` para autodeteccion o un puerto fijo como `/dev/ttyACM0`)
 - `BAUD_RATE`
 - `PROBE_TIMEOUT_SEC` (segundos de espera por respuesta `ALIVE` durante el handshake)
@@ -51,8 +62,8 @@ Modo recomendado:
 Despues de cambios:
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl restart eject-cartridge.service
+systemctl --user daemon-reload
+systemctl --user restart eject-cartridge.service
 ```
 
 ## Notas de health/recovery

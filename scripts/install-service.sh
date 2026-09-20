@@ -1,78 +1,81 @@
 #!/bin/bash
-ORIGEN="$(dirname "$0")"
-DESTINOSERVSH="/opt/steamdeck-cartridge/eject_cartridge_service.sh"
-DESTINOSERV="/etc/systemd/system/eject-cartridge.service"
+set -u
+ORIGEN="$(cd "$(dirname "$0")" && pwd)"
+BIN_DIR="$HOME/.local/bin"
+UNIT_DIR="$HOME/.config/systemd/user"
+DESTINOSERVSH="$BIN_DIR/eject_cartridge_service.sh"
+DESTINOSERV="$UNIT_DIR/eject-cartridge.service"
 echo "                                                  "
 echo "=================================================="
 echo "            INICIANDO CHEQUEO PREVIO              "
 echo "=================================================="
 echo "                                                  "
-echo "1. Comprobando si el script eject_cartridge_service.sh ya existe en /opt/steamdeck-cartridge/..."
-if [ -f "$DESTINOSERVSH" ]; then
-    systemctl stop eject-cartridge.service
-    systemctl disable eject-cartridge.service
-    sudo rm "$DESTINOSERVSH"
-    echo "  [OK] Servicio detenido y eliminado correctamente..."
-else
-    echo "  [INFO] No se encontró el script en la ruta destino. Continuando..."
-fi
-
-echo "                                                  "
-echo "2. Comprobando si el servicio eject-cartridge.service ya existe en /etc/systemd/system/..."
+echo "1. Comprobando si el servicio ya esta instalado..."
 if [ -f "$DESTINOSERV" ]; then
-    systemctl stop eject-cartridge.service
-    systemctl disable eject-cartridge.service
-    sudo rm "$DESTINOSERV"
-    echo "  [OK] Servicio detenido y eliminado correctamente..."
+    systemctl --user stop eject-cartridge.service 2>/dev/null
+    systemctl --user disable eject-cartridge.service 2>/dev/null
+    echo "  [OK] Servicio detenido y deshabilitado correctamente..."
 else
-    echo "  [INFO] No se encontró el servicio en la ruta destino. Continuando..."
+    echo "  [INFO] No se encontró el servicio instalado previamente. Continuando..."
 fi
 echo "                                                  "
-echo "3. Desbloqueando sistema de archivos de SteamOS (Seguridad)..."
-sudo steamos-readonly disable
+echo "2. Preparando directorios en $HOME/.local/bin y $HOME/.config/systemd/user (persisten tras actualizaciones de SteamOS, a diferencia de rutas fuera de /home)..."
+mkdir -p "$BIN_DIR" "$UNIT_DIR"
 echo "                                                  "
 echo "================================================================="
 echo "  INICIANDO INSTALACION DE SISTEMA DE CARTUCHOS PARA STEAM DECK  "
 echo "================================================================="
 echo "                                                  "
 
-echo "1. Copiando script para el servicio a la ruta /opt/steamdeck-cartridge/"
+echo "1. Copiando script para el servicio a la ruta $BIN_DIR/"
 if [ -f "$ORIGEN/eject_cartridge_service.sh" ]; then
-    sudo mkdir -p /opt/steamdeck-cartridge
-    sudo cp "$ORIGEN/eject_cartridge_service.sh" /opt/steamdeck-cartridge/
-    sudo chmod +x /opt/steamdeck-cartridge/eject_cartridge_service.sh
+    cp "$ORIGEN/eject_cartridge_service.sh" "$DESTINOSERVSH"
+    chmod +x "$DESTINOSERVSH"
     echo "  [OK] Script copiado correctamente."
 else
     echo "  [ERROR] No se encontró el script eject_cartridge_service.sh en la carpeta del script."
-    exit 0
+    exit 1
 fi
 echo "                                                  "
 
-echo "2. Copiando archivo de servicio a la ruta /etc/systemd/system/"
+echo "2. Copiando archivo de servicio a la ruta $UNIT_DIR/"
 if [ -f "$ORIGEN/eject-cartridge.service" ]; then
-    sudo cp "$ORIGEN/eject-cartridge.service" /etc/systemd/system/
+    cp "$ORIGEN/eject-cartridge.service" "$DESTINOSERV"
     echo "  [OK] Archivo de servicio copiado correctamente."
 else
     echo "  [ERROR] No se encontró eject-cartridge.service en la carpeta del script."
-    exit 0
+    exit 1
 fi
 echo "                                                  "
-echo "3. Recargando daemons de systemd y habilitando servicio..."
-sudo systemctl daemon-reload
-sudo systemctl enable --now eject-cartridge.service
+echo "3. Recargando daemons de usuario y habilitando servicio..."
+systemctl --user daemon-reload
+systemctl --user enable eject-cartridge.service
+# --no-block: no esperar a READY=1 (el ESP32 puede tardar/estar desconectado durante la instalación)
+systemctl --user start --no-block eject-cartridge.service
 echo "                                                  "
-echo "4. Verificando estado del servicio..."
-if systemctl is-active --quiet eject-cartridge.service; then
+echo "4. Habilitando linger para que el servicio arranque sin necesidad de sesión activa..."
+if command -v loginctl >/dev/null 2>&1; then
+    sudo loginctl enable-linger "$USER" 2>/dev/null && echo "  [OK] Linger habilitado para $USER." \
+        || echo "  [AVISO] No se pudo habilitar linger automáticamente. Ejecuta manualmente: sudo loginctl enable-linger $USER"
+fi
+echo "                                                  "
+echo "5. Verificando estado del servicio (hasta 15s, puede tardar si el ESP32 aún no está conectado)..."
+SERVICE_READY=0
+for i in $(seq 1 15); do
+    if systemctl --user is-active --quiet eject-cartridge.service; then
+        SERVICE_READY=1
+        break
+    fi
+    sleep 1
+done
+if [ "$SERVICE_READY" -eq 1 ]; then
     echo "  [OK] Servicio eject-cartridge.service está activo."
 else
-    echo "  [ERROR] Servicio eject-cartridge.service no está activo. Verifica los logs con: journalctl -u eject-cartridge.service -f"
-    exit 0
+    echo "  [AVISO] El servicio aún no está activo (posiblemente esperando a que se conecte el ESP32)."
+    echo "          Con Restart=always seguirá reintentando solo. Verifica el estado con: systemctl --user status eject-cartridge.service"
 fi
 echo "                                                  "
-echo "  [INFO] Ajusta la configuración del servicio si es necesario editando el archivo /etc/systemd/system/eject-cartridge.service y luego recargando los daemons con: sudo systemctl daemon-reload && sudo systemctl restart eject-cartridge.service"
-echo "                                                  "
-echo "5. Bloqueando sistema de archivos de SteamOS (Seguridad)..."
-sudo steamos-readonly enable
+echo "  [INFO] Ajusta la configuración del servicio si es necesario editando el archivo $DESTINOSERV y luego recargando los daemons con: systemctl --user daemon-reload && systemctl --user restart eject-cartridge.service"
 echo "                                                  "
 echo "--------------------------------------------------"
 echo "          ¡PROCESO FINALIZADO CON ÉXITO!          "

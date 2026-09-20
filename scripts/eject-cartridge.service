@@ -1,12 +1,12 @@
 [Unit]
 Description=Steam Deck Cartridge Eject Service (Bash)
-After=multi-user.target
+After=default.target
 
 [Service]
 Type=notify
 NotifyAccess=main
-WorkingDirectory=/opt/steamdeck-cartridge
-ExecStart=/usr/bin/env bash /opt/steamdeck-cartridge/eject_cartridge_service.sh
+WorkingDirectory=%h/.local/bin
+ExecStart=/usr/bin/env bash %h/.local/bin/eject_cartridge_service.sh
 Environment=SERIAL_PORT=auto
 Environment=BAUD_RATE=9600
 Environment=PROBE_TIMEOUT_SEC=2
@@ -21,4 +21,4 @@ StandardOutput=journal
 StandardError=journal
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target
