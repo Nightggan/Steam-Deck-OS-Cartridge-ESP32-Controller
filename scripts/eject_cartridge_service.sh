@@ -59,10 +59,18 @@ mount_inserted_device() {
   local device="/dev/sdb1"
   local mountpoint
   local mount_output
+  local reset_output
   local attempt=1
   local max_attempts=10
 
   sleep 1
+
+  log "Reiniciando el lector USB con /usr/bin/usbreset 05e3:0749..."
+  if reset_output="$(/usr/bin/usbreset 05e3:0749 2>&1)"; then
+    log "Reset del lector USB completado: ${reset_output}"
+  else
+    log "No se pudo reiniciar el lector USB: ${reset_output}"
+  fi
 
   while (( attempt <= max_attempts )); do
     if [[ ! -b "${device}" ]]; then
@@ -290,7 +298,7 @@ process_command() {
   normalized="$(normalize_serial_line "${line}")"
 
   if [[ "${normalized}" == "Cartucho insertado" ]]; then
-    log "Cartucho insertado. Esperando 1s y reintentando el montaje de /dev/sdb1 hasta 10 veces..."
+    log "Cartucho insertado. Esperando 1s, reiniciando el lector y luego reintentando el montaje de /dev/sdb1 hasta 10 veces..."
     mount_inserted_device
     return
   fi
