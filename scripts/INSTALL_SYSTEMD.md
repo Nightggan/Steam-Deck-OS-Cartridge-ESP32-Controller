@@ -48,6 +48,7 @@ Seleccion de unidad para expulsar:
 
 - El script detecta la primera particion removible montada que tenga `launch.sh` en la raiz.
 - Si no encuentra ninguna, responde `ERROR` al ESP32.
+- Al recibir `Cartucho insertado`, espera 1 segundo y comprueba el montaje de `/dev/sdb1` hasta 10 veces (con 1 segundo entre intentos), solicitando el montaje con `udisksctl` cuando sea necesario.
 
 Modo recomendado:
 

@@ -55,6 +55,50 @@ unmount_device() {
   return 1
 }
 
+mount_inserted_device() {
+  local device="/dev/sdb1"
+  local mountpoint
+  local mount_output
+  local attempt=1
+  local max_attempts=10
+
+  sleep 1
+
+  while (( attempt <= max_attempts )); do
+    if [[ ! -b "${device}" ]]; then
+      log "Intento ${attempt}/${max_attempts}: ${device} aun no existe."
+    elif mountpoint="$(lsblk -nrpo MOUNTPOINT "${device}" 2>/dev/null)"; then
+      if [[ -n "${mountpoint//[[:space:]]/}" ]]; then
+        log "${device} esta montado en ${mountpoint}."
+        return 0
+      fi
+
+      log "Intento ${attempt}/${max_attempts}: ${device} no esta montado. Intentando montaje manual..."
+      if mount_output="$(udisksctl mount -b "${device}" 2>&1)"; then
+        log "Solicitud de montaje exitosa: ${mount_output}"
+      else
+        log "Fallo el intento de montaje ${attempt}/${max_attempts}: ${mount_output}"
+      fi
+
+      if mountpoint="$(lsblk -nrpo MOUNTPOINT "${device}" 2>/dev/null)" &&
+          [[ -n "${mountpoint//[[:space:]]/}" ]]; then
+        log "${device} quedo montado en ${mountpoint}."
+        return 0
+      fi
+    else
+      log "Intento ${attempt}/${max_attempts}: no se pudo consultar el estado de ${device}."
+    fi
+
+    ((attempt++))
+    if (( attempt <= max_attempts )); then
+      sleep 1
+    fi
+  done
+
+  log "No se pudo montar ${device} tras ${max_attempts} intentos."
+  return 1
+}
+
 find_launch_device() {
   local line
   local -A removable_disks=()
@@ -245,9 +289,15 @@ process_command() {
 
   normalized="$(normalize_serial_line "${line}")"
 
+  if [[ "${normalized}" == "Cartucho insertado" ]]; then
+    log "Cartucho insertado. Esperando 1s y reintentando el montaje de /dev/sdb1 hasta 10 veces..."
+    mount_inserted_device
+    return
+  fi
+
   # Ignore debug/status chatter emitted by the ESP32 on the same serial link.
   case "${normalized}" in
-    ""|"Botón de expulsión liberado"|"Cartucho insertado"|"Cartucho ejectado"|"Host sin respuesta (ALIVE). Se asume apagado."|"Host apagado. Se permite la expulsión."|"El juego puede ser expulsado de manera segura."|"Error: El juego aún está en uso y no se puede expulsar."|"Timeout: SteamOS no respondió a tiempo."|"Respuesta inesperada al HELLO.")
+    ""|"Botón de expulsión liberado"|"Cartucho ejectado"|"Host sin respuesta (ALIVE). Se asume apagado."|"Host apagado. Se permite la expulsión."|"El juego puede ser expulsado de manera segura."|"Error: El juego aún está en uso y no se puede expulsar."|"Timeout: SteamOS no respondió a tiempo."|"Respuesta inesperada al HELLO.")
       return
       ;;
   esac
